@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>NBA SIM v2 – Analyst Mode</title>
+
+<style>
+body{
+  font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+  background:#f5f5f7;margin:0;padding:14px;color:#111
+}
+h1{margin:6px 0}
+.sub{color:#666;font-size:13px}
+.card{
+  background:#fff;border-radius:16px;padding:14px;
+  margin:10px 0;box-shadow:0 6px 18px rgba(0,0,0,.06)
+}
+input,button{
+  width:100%;padding:10px;margin-top:6px;
+  border-radius:10px;border:1px solid #e5e5ea;font-size:14px
+}
+button{background:#111;color:#fff;font-weight:700;border:none}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #eee;padding:6px;text-align:left}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap}
+.badge{display:inline-block;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.ok{background:#e6f7ea;color:#0a7a2f}
+.warn{background:#fff4e5;color:#a35b00}
+.low{background:#fdecea;color:#a10000}
+</style>
+</head>
+
+<body>
+
+<h1>NBA SIM v2</h1>
+<div class="sub">Analyst mode • Monte Carlo • Skeptical by design</div>
+
+<div class="card">
+<h3>Teams</h3>
+<div class="row">
+<input id="awayTeam" placeholder="Away Team (e.g. Lakers)">
+<input id="homeTeam" placeholder="Home Team (e.g. Celtics)">
+</div>
+
+<h4>Team Stats (last ~10 games)</h4>
+<div class="row">
+<input id="awayPace" placeholder="Away Pace">
+<input id="homePace" placeholder="Home Pace">
+<input id="awayOff" placeholder="Away OffRtg">
+<input id="homeOff" placeholder="Home OffRtg">
+<input id="awayDef" placeholder="Away DefRtg">
+<input id="homeDef" placeholder="Home DefRtg">
+</div>
+
+<button onclick="runSim()">Run Simulation</button>
+</div>
+
+<div class="card">
+<h3>Simulation Result</h3>
+<div id="summary"></div>
+</div>
+
+<div class="card">
+<h3>Quarter Scores</h3>
+<div id="quarters"></div>
+</div>
+
+<div class="card">
+<h3>Box Score (Top 10 Players)</h3>
+<div id="boxscore"></div>
+</div>
+
+<div class="card">
+<h3>Skeptic Notes</h3>
+<div id="notes" class="mono"></div>
+</div>
+
+<script>
+// --- helpers
+function randn(){
+  let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();
+  return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);
+}
+function clamp(x,a,b){return Math.max(a,Math.min(b,x))}
+
+// --- core simulation
+function runSim(){
+  const home = document.getElementById("homeTeam").value;
+  const away = document.getElementById("awayTeam").value;
+
+  const hp = +homePace.value, ap = +awayPace.value;
+  const ho = +homeOff.value, ao = +awayOff.value;
+  const hd = +homeDef.value, ad = +awayDef.value;
+
+  if(!home||!away||!hp||!ap||!ho||!ao||!hd||!ad){
+    alert("Please fill all fields."); return;
+  }
+
+  const pace = (hp + ap) / 2;
+  const homeMean = pace * (ho / (ho + ad)) * 1.03;
+  const awayMean = pace * (ao / (ao + hd));
+
+  const sd = clamp(12 + (pace-95)*0.15, 10, 16);
+  const sims = 10000;
+  let hw=0, finals=[];
+
+  for(let i=0;i<sims;i++){
+    const h = Math.round(homeMean + randn()*sd);
+    const a = Math.round(awayMean + randn()*sd);
+    finals.push([h,a]); if(h>a)hw++;
+  }
+  finals.sort((x,y)=>(x[0]-x[1])-(y[0]-y[1]));
+  const mid = finals[Math.floor(sims*0.5)];
+
+  document.getElementById("summary").innerHTML = `
+<b>${away}</b> @ <b>${home}</b><br>
+Most likely: ${away} ${mid[1]} – ${mid[0]} ${home}<br>
+Home win probability: ${(hw/sims*100).toFixed(1)}%
+`;
+
+  // quarters
+  function split(total){
+    let q=[.25,.25,.25,.25].map(p=>Math.round(total*p+randn()*2));
+    q[3]+=total-q.reduce((a,b)=>a+b,0); return q;
+  }
+  const hq=split(mid[0]), aq=split(mid[1]);
+  document.getElementById("quarters").innerHTML = `
+<table>
+<tr><th></th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Final</th></tr>
+<tr><td>${away}</td>${aq.map(x=>`<td>${x}</td>`).join("")}<td><b>${mid[1]}</b></td></tr>
+<tr><td>${home}</td>${hq.map(x=>`<td>${x}</td>`).join("")}<td><b>${mid[0]}</b></td></tr>
+</table>`;
+
+  // synthetic box score
+  function box(team, total){
+    let players=[], remain=total;
+    for(let i=1;i<=10;i++){
+      let pts = i<10 ? Math.round((total*0.11)*(1+randn()*0.3)) : remain;
+      remain-=pts;
+      players.push({name:`${team} Player ${i}`, pts, reb:Math.round(pts*0.18), ast:Math.round(pts*0.14)});
+    }
+    return players;
+  }
+  const homeBox=box(home,mid[0]), awayBox=box(away,mid[1]);
+
+  function renderBox(team,arr){
+    return `<h4>${team}</h4><table>
+<tr><th>Player</th><th>PTS</th><th>REB</th><th>AST</th></tr>
+${arr.map(p=>`<tr><td>${p.name}</td><td>${p.pts}</td><td>${p.reb}</td><td>${p.ast}</td></tr>`).join("")}
+</table>`;
+  }
+  document.getElementById("boxscore").innerHTML =
+    renderBox(away,awayBox)+renderBox(home,homeBox);
+
+  // skeptic notes
+  let conf="HIGH";
+  if(Math.abs(hp-ap)>6) conf="MEDIUM";
+  if(sd>15) conf="LOW";
+  document.getElementById("notes").textContent =
+`Confidence level: ${conf}
+Assumptions:
+- Team stats copied manually
+- Rotation limited to top 10 players
+- No injury adjustment
+- Monte Carlo (${sims} sims)
+`;
+}
+</script>
+
+</body>
+</html>
